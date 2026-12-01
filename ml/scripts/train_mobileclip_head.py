@@ -263,11 +263,16 @@ def score_service(service: ModelService, groups):
     return tally(groups, statuses), rows
 
 
+TRAIN_THREADS = 8
+
+
 def load_service(path: Path) -> ModelService:
     ModelService.reset_instance()
     service = ModelService(model_path=path.resolve(), device="cpu")
     if service.model is None:
         raise ValueError(f"Could not load checkpoint {path}")
+    # ModelService caps torch threads for serving; offline embedding can use more.
+    torch.set_num_threads(TRAIN_THREADS)
     return service
 
 
@@ -293,7 +298,6 @@ def main():
     args = parser.parse_args()
     random.seed(SEED)
     torch.manual_seed(SEED)
-    torch.set_num_threads(8)
     args.report_dir.mkdir(parents=True, exist_ok=True)
 
     train, calibration, test = build_cohorts(args.index, args.reviewed, args.photo_root)
