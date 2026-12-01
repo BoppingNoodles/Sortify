@@ -83,6 +83,10 @@ The latency numbers depend on a separate fix in the same change. The service now
 - The gate compares against training photos. Correct but unusual waste photos can be marked uncertain, which accounts for the extra uncertain outcomes in the paper-boundary cohort.
 - The encoder is frozen. Fine-tuning it on more field photos is the most likely next gain, but it needs a GPU.
 
+## License
+
+The MobileCLIP2-S0 weights are released under the Apple Machine Learning Research Model License Agreement (`apple-amlr`). That agreement permits use only for non-commercial scientific research and academic development. It excludes product development and use in any commercial product or service. `sortify_v3.pth` is a Model Derivative and carries the same restriction. [`backend/app/models/MobileCLIP2-LICENSE.txt`](../../backend/app/models/MobileCLIP2-LICENSE.txt) holds the agreement. The attribution and the list of modifications are in [`backend/app/models/NOTICE`](../../backend/app/models/NOTICE). Both ship in the backend image next to the checkpoint. Any non-research deployment must switch `MODEL_PATH` back to `sortify_v2.pth`, which is not derived from MobileCLIP2.
+
 ## Reproduce
 
 Download `open_clip_pytorch_model.bin` from the Hugging Face repo `timm/MobileCLIP2-S0-OpenCLIP` (SHA-256 recorded in the checkpoint as `encoder_weights_sha256`). Populate the PC46 dataset and photo roots as in the [field fine-tuning evaluation](field-finetune-evaluation.md). This run used CPU PyTorch 2.14.0, torchvision 0.29.0, timm 1.0.31, scikit-learn 1.9.1, and seed 42.

@@ -2,6 +2,8 @@
 
 The backend Docker image bundles `backend/app/models/sortify_v3.pth` as the default `MODEL_PATH`. It has SHA-256 `85f2a778775da7e4bc5074041ec8bca434b322e769fcc648a8c50edcaa9f83a5` and is a frozen MobileCLIP2-S0 encoder with a linear head over ordered `class_names` `compost, glass, landfill, paper, plastic` plus a non-waste gate. The [MobileCLIP evaluation](../ml/mobileclip-evaluation.md) records how it was trained and tested. The image also bundles the previous MobileNetV2 checkpoint `backend/app/models/sortify_v2.pth` (SHA-256 `7e16048b50e87ee116a8b7c2be2757ea9a2c3b04396d9abac43e74236a303078`) for rollback. The [ONNX parity report](../ml/onnx_export_report.md) covers MobileNetV2 checkpoints only; v3 has no ONNX export.
 
+`sortify_v3.pth` is a Model Derivative of Apple's MobileCLIP2-S0 and is restricted to non-commercial research and academic use. Its license and attribution notice are in `backend/app/models/MobileCLIP2-LICENSE.txt` and `backend/app/models/NOTICE`, and must ship with any copy of the checkpoint. The [MobileCLIP evaluation](../ml/mobileclip-evaluation.md#license) has details.
+
 The packaging steps below remain the procedure for any later checkpoint.
 
 ## Package the selected checkpoint
