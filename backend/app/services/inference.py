@@ -4,6 +4,7 @@ import io
 import logging
 import threading
 import time
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,11 @@ from PIL.Image import DecompressionBombError
 from torchvision import transforms
 
 from backend.app.core.config import DEFAULT_MODEL_PATH, settings
+from backend.app.services.mobileclip import (
+    MOBILECLIP_ARCH,
+    MobileClipClassifier,
+    mobileclip_transform,
+)
 from backend.app.services.photo_quality import get_retake_reason
 
 logger = logging.getLogger(__name__)
@@ -46,7 +52,7 @@ def detect_architecture(checkpoint: Any) -> str:
             arch = str(arch).strip().lower()
             if arch in {"mobilenet", "mobilenet_v2"}:
                 return "mobilenet_v2"
-            if arch == "resnet18":
+            if arch in {"resnet18", MOBILECLIP_ARCH}:
                 return arch
             raise ValueError(f"Unsupported checkpoint architecture: {arch}")
         state = checkpoint.get(
@@ -54,6 +60,8 @@ def detect_architecture(checkpoint: Any) -> str:
         )
     else:
         state = checkpoint.state_dict()
+    if "head.weight" in state and "ood_bank" in state:
+        return MOBILECLIP_ARCH
     if "classifier.1.weight" in state:
         return "mobilenet_v2"
     if "fc.weight" in state:
@@ -61,11 +69,13 @@ def detect_architecture(checkpoint: Any) -> str:
     raise ValueError("Checkpoint does not identify a supported architecture")
 
 
-def build_model(arch: str, num_classes: int) -> torch.nn.Module:
+def build_model(arch: str, num_classes: int, bank_size: int = 0) -> torch.nn.Module:
     """Build a supported architecture without downloading pretrained weights."""
     from torchvision import models
 
-    if arch == "mobilenet_v2":
+    if arch == MOBILECLIP_ARCH:
+        model = MobileClipClassifier(num_classes, bank_size)
+    elif arch == "mobilenet_v2":
         model = models.mobilenet_v2(weights=None)
         model.classifier[1] = torch.nn.Linear(model.last_channel, num_classes)
     elif arch == "resnet18":
@@ -221,7 +231,11 @@ class ModelService:
             else:
                 state_dict = checkpoint
 
-            head_key = "classifier.1.weight" if arch == "mobilenet_v2" else "fc.weight"
+            head_key = {
+                "mobilenet_v2": "classifier.1.weight",
+                "resnet18": "fc.weight",
+                MOBILECLIP_ARCH: "head.weight",
+            }[arch]
             num_classes = state_dict[head_key].shape[0]
             if (
                 num_classes != len(self.class_names)
@@ -232,18 +246,27 @@ class ModelService:
                 or len(set(self.class_names)) != num_classes
             ):
                 raise ValueError("Checkpoint labels must match the classifier outputs")
-            model = build_model(arch, num_classes)
+            bank = state_dict.get("ood_bank")
+            model = build_model(
+                arch, num_classes, bank.shape[0] if bank is not None else 0
+            )
             model.load_state_dict(state_dict)
+            # Drop the loaded tensors before reparameterizing to keep peak memory low.
+            del checkpoint, state_dict, bank
+            if isinstance(model, MobileClipClassifier):
+                model.prepare_for_inference()
             model.to(self.device)
             model.eval()
             self.model = model
+            if arch == MOBILECLIP_ARCH:
+                self.transform = mobileclip_transform()
             logger.info(
                 "Loaded model weights from %s onto %s (classes: %d)",
                 self.model_path,
                 self.device,
                 num_classes,
             )
-        except (OSError, RuntimeError, KeyError, ValueError) as exc:
+        except (ImportError, OSError, RuntimeError, KeyError, ValueError) as exc:
             logger.warning(
                 "Failed to load weights from %s: %s. Running in fallback mode.",
                 self.model_path,
@@ -288,7 +311,11 @@ class ModelService:
 
         try:
             with torch.no_grad():
-                outputs = self.model(tensor)
+                similarity = None
+                if isinstance(self.model, MobileClipClassifier):
+                    outputs, similarity = self.model.classify(tensor)
+                else:
+                    outputs = self.model(tensor)
                 probabilities = torch.nn.functional.softmax(outputs, dim=1)[0]
                 if not torch.isfinite(probabilities).all().item():
                     raise RuntimeError("Model produced non-finite probabilities")
@@ -325,7 +352,7 @@ class ModelService:
             elapsed_ms,
         )
 
-        return {
+        result = {
             "category": predicted_label,
             "item_name": predicted_label.title(),
             "confidence": round(confidence, 4),
@@ -333,6 +360,16 @@ class ModelService:
             "is_mock": False,
             "latency_ms": elapsed_ms,
         }
+        if similarity is not None:
+            nearest = float(similarity[0].item())
+            # Non-finite similarity means the gate cannot vouch for the scan.
+            result["in_domain"] = bool(
+                isfinite(nearest) and nearest >= float(self.model.ood_threshold)
+            )
+            result["domain_similarity"] = (
+                round(nearest, 4) if isfinite(nearest) else 0.0
+            )
+        return result
 
 
 # Global singleton instance

@@ -180,13 +180,15 @@ async def classify_item(
     if not isfinite(primary_conf):
         primary_conf = 0.0
     primary_conf = round(max(0.0, min(1.0, primary_conf)), 4)
+    # Checkpoints with a non-waste gate flag scans unlike any training photo.
+    uncertain = primary_conf < UNCERTAIN_BELOW or prediction.get("in_domain") is False
 
     # 5. Build validated response payload
     return ClassifyResponse(
         item_name=resolved_item_name,
         category=category,
         confidence=primary_conf,
-        outcome="uncertain" if primary_conf < UNCERTAIN_BELOW else "accepted",
+        outcome="uncertain" if uncertain else "accepted",
         location=city,
         disposal_tip=get_disposal_tip(category, resolved_item_name, city),
         bin_color=bin_color,
