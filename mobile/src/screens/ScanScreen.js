@@ -468,7 +468,7 @@ export default function ScanScreen({ navigation }) {
                 </>
               ) : (
                 <>
-                  <Text style={styles.analyzingText}>Analyzing waste item with AI...</Text>
+                  <Text style={styles.analyzingText}>Classifying...</Text>
                   <Text style={styles.analyzingSubtext}>Checking {formattedCity} sorting rules</Text>
                 </>
               )}
