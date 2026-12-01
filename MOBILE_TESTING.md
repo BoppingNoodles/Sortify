@@ -9,7 +9,7 @@ This guide covers everything you need to run Sortify on a real phone, test it, a
 | Code to test | Latest `main` (Expo SDK 58). Record the commit with `git rev-parse --short HEAD` |
 | Backend (shared, on Render) | `https://sortify-backend-uhc6.onrender.com` |
 | Health check | `https://sortify-backend-uhc6.onrender.com/health` should show `{"status":"ok"}` |
-| Model | `sortify_v2.pth` (MobileNetV2, classes compost, glass, landfill, paper, plastic), SHA-256 `7e16048b50e87ee116a8b7c2be2757ea9a2c3b04396d9abac43e74236a303078` |
+| Model | `sortify_v3.pth` (MobileCLIP2-S0 head with non-waste gate, classes compost, glass, landfill, paper, plastic), SHA-256 `85f2a778775da7e4bc5074041ec8bca434b322e769fcc648a8c50edcaa9f83a5`. See the [evaluation](docs/ml/mobileclip-evaluation.md). |
 | Phone client | Expo Go for **SDK 58** |
 | Computer | Node.js 22.13 or newer, Git. Python 3.11+ only for the optional local backend |
 | Cities | Berkeley, San Francisco, Oakland, San Jose, Sunnyvale |
@@ -142,7 +142,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
-The bundled `backend/app/models/sortify_v2.pth` loads automatically. Put your phone and computer on the same Wi-Fi and find the computer's IPv4 address with `ipconfig` (or `ipconfig getifaddr en0` on macOS). Open `http://<that-address>:8000/health` on the phone, then start Expo with `EXPO_PUBLIC_API_URL=http://<that-address>:8000`. Windows may ask you to allow Python through the firewall on private networks.
+The bundled `backend/app/models/sortify_v3.pth` loads automatically. Put your phone and computer on the same Wi-Fi and find the computer's IPv4 address with `ipconfig` (or `ipconfig getifaddr en0` on macOS). Open `http://<that-address>:8000/health` on the phone, then start Expo with `EXPO_PUBLIC_API_URL=http://<that-address>:8000`. Windows may ask you to allow Python through the firewall on private networks.
 
 ## Troubleshooting
 

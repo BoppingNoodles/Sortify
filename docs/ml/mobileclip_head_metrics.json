@@ -1,0 +1,147 @@
+{
+  "candidate": {
+    "sha256": "85f2a778775da7e4bc5074041ec8bca434b322e769fcc648a8c50edcaa9f83a5",
+    "test": {
+      "field": {
+        "correct": 40,
+        "wrong": 7,
+        "uncertain": 13
+      },
+      "glass_and_plastic": {
+        "correct": 18,
+        "wrong": 4,
+        "uncertain": 2
+      },
+      "legacy": {
+        "correct": 424,
+        "wrong": 21,
+        "uncertain": 39
+      },
+      "online_glass_and_plastic": {
+        "correct": 37,
+        "uncertain": 3
+      },
+      "cups": {
+        "correct": 8,
+        "wrong": 1,
+        "uncertain": 1
+      },
+      "paper_boundary": {
+        "correct": 6,
+        "wrong": 1,
+        "uncertain": 3
+      },
+      "non_waste": {
+        "uncertain": 25,
+        "accepted_non_waste": 3
+      },
+      "reviewed_coco": {
+        "uncertain": 39,
+        "accepted_non_waste": 8
+      },
+      "stress": {
+        "uncertain": 14,
+        "accepted_non_waste": 11,
+        "retake": 5
+      }
+    }
+  },
+  "reference": {
+    "sha256": "7e16048b50e87ee116a8b7c2be2757ea9a2c3b04396d9abac43e74236a303078",
+    "test": {
+      "field": {
+        "correct": 25,
+        "wrong": 6,
+        "uncertain": 29
+      },
+      "glass_and_plastic": {
+        "correct": 16,
+        "wrong": 4,
+        "uncertain": 4
+      },
+      "legacy": {
+        "correct": 411,
+        "wrong": 29,
+        "uncertain": 44
+      },
+      "online_glass_and_plastic": {
+        "correct": 24,
+        "wrong": 4,
+        "uncertain": 12
+      },
+      "cups": {
+        "correct": 6,
+        "wrong": 2,
+        "uncertain": 2
+      },
+      "paper_boundary": {
+        "correct": 6,
+        "wrong": 3,
+        "uncertain": 1
+      },
+      "non_waste": {
+        "uncertain": 16,
+        "accepted_non_waste": 12
+      },
+      "reviewed_coco": {
+        "uncertain": 29,
+        "accepted_non_waste": 18
+      },
+      "stress": {
+        "uncertain": 14,
+        "accepted_non_waste": 11,
+        "retake": 5
+      }
+    }
+  },
+  "calibration": {
+    "reference": {
+      "field": {
+        "correct": 11,
+        "wrong": 3,
+        "uncertain": 16
+      },
+      "glass_and_plastic": {
+        "correct": 8,
+        "wrong": 2,
+        "uncertain": 2
+      },
+      "legacy": {
+        "correct": 438,
+        "wrong": 16,
+        "uncertain": 32
+      },
+      "non_waste": {
+        "uncertain": 8,
+        "accepted_non_waste": 8
+      }
+    },
+    "candidate": {
+      "field": {
+        "correct": 19,
+        "wrong": 1,
+        "uncertain": 10
+      },
+      "glass_and_plastic": {
+        "correct": 10,
+        "wrong": 1,
+        "uncertain": 1
+      },
+      "legacy": {
+        "correct": 431,
+        "wrong": 21,
+        "uncertain": 34
+      },
+      "non_waste": {
+        "uncertain": 14,
+        "accepted_non_waste": 2
+      }
+    }
+  },
+  "head_C": 2.0,
+  "gate_threshold": 0.415339857339859,
+  "non_waste_calibration_budget": 8,
+  "index_sha256": "93ff97b86d298658b47c15031f47561afa4f3d84088a29f6365af3787b5d2ddf",
+  "reviewed_sha256": "b580bab978570e6cb29cac1924c60b513bd74683411da96139d7c15b369423d0",
+  "torch": "2.14.0+cpu"
+}
