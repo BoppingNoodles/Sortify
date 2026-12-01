@@ -21,8 +21,21 @@ Image.MAX_IMAGE_PIXELS = 25_000_000
 # drafted, so this bounds their full-resolution decode on the 512 MB instance.
 MAX_DECODED_PIXELS = 4_194_304  # 2048 x 2048
 
+CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
+
 # Canonical five-bin order for checkpoints without label metadata.
 DEFAULT_CLASSES = ["compost", "glass", "landfill", "paper", "plastic"]
+
+
+def cpu_quota_threads(cpu_max: Path = CGROUP_CPU_MAX) -> int | None:
+    """Whole CPUs allowed by a cgroup v2 quota (at least 1), or None if unlimited."""
+    try:
+        quota, period = cpu_max.read_text().split()[:2]
+        if quota == "max":
+            return None
+        return max(1, int(int(quota) / int(period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        return None
 
 
 def detect_architecture(checkpoint: Any) -> str:
@@ -146,9 +159,13 @@ class ModelService:
                     else "cpu"
                 )
 
-            # Cap CPU thread contention if running on CPU worker pool
+            # Cap CPU thread contention if running on CPU worker pool. Inside a
+            # container, more threads than the CPU quota get throttled and
+            # stretch tail latency several-fold, so never exceed the quota.
             if self.device.type == "cpu":
-                torch.set_num_threads(min(4, max(1, torch.get_num_threads())))
+                threads = min(4, max(1, torch.get_num_threads()))
+                quota = cpu_quota_threads()
+                torch.set_num_threads(min(threads, quota) if quota else threads)
 
             self.model: torch.nn.Module | None = None
             self.class_names = (
