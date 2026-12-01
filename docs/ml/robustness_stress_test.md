@@ -298,12 +298,12 @@ is unchanged.
   them; the runner accepts any folder of images.
 - The results describe the exported ONNX model (`sortify_v2`) under two
   preprocessing paths. They are not what the backend serves by default.
-  `backend/app/config.py` and `.env.example` set `MODEL_PATH` to
-  `backend/app/models/sortify_mvp_v1.pth`, which is not in the repo. When
-  that file is missing, `ModelService` returns a mock for every image
-  (compost, 0.91, `is_mock: true`). The `backend` column is `sortify_v2`
-  with the backend's preprocessing. It matches production only once
-  `MODEL_PATH` points at `sortify_v2.pth`. PyTorch-to-ONNX parity for that
+  `backend/app/config.py` and `.env.example` now set `MODEL_PATH` to the
+  MobileCLIP2-S0 checkpoint `backend/app/models/sortify_v3.pth`; see the
+  [MobileCLIP evaluation](mobileclip-evaluation.md) for its robustness
+  results. The `backend` column is `sortify_v2` with the backend's
+  preprocessing. It matches the backend only when `MODEL_PATH` points at
+  the bundled rollback checkpoint `sortify_v2.pth`. PyTorch-to-ONNX parity for that
   checkpoint is below 1e-4 per the [archived parity report](https://github.com/BoppingNoodles/Sortify/blob/2ebda2595d03f0cab351c6560a5fc4bd77ba52f5/docs/ml/onnx_export_metrics.json).
 
 Related evidence: [`ml/scripts/domain_gap.py`](../../ml/scripts/domain_gap.py)
