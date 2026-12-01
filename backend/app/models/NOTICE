@@ -1,0 +1,21 @@
+Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement.
+
+sortify_v3.pth is a Model Derivative of Apple's MobileCLIP2-S0, obtained as
+timm/MobileCLIP2-S0-OpenCLIP. The full agreement is in MobileCLIP2-LICENSE.txt
+in this directory. Use of sortify_v3.pth is limited to the Research Purposes
+that agreement defines (non-commercial scientific research and academic
+development).
+
+Modifications to the Apple Machine Learning Research Model:
+- The vision tower (timm fastvit_mci0) weights are unchanged apart from a cast
+  to float16. They are reparameterized for inference when loaded.
+- The text tower is not included.
+- Added: a linear five-class waste-bin head (compost, glass, landfill, paper,
+  plastic) fitted on frozen image embeddings.
+- Added: a bank of 2,664 training-photo embeddings and a cosine-similarity
+  threshold used to reject non-waste scans.
+
+docs/ml/mobileclip-evaluation.md describes the training and evaluation.
+
+sortify_v2.pth in this directory is a MobileNetV2 checkpoint and is not
+derived from MobileCLIP2.

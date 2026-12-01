@@ -7,7 +7,11 @@ import torch
 from PIL import Image, UnidentifiedImageError
 from torchvision import models
 
-from backend.app.services.inference import ModelService, model_service
+from backend.app.services.inference import (
+    ModelService,
+    cpu_quota_threads,
+    model_service,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -259,3 +263,25 @@ def test_non_jpeg_at_decode_cap_is_accepted():
     Image.new("RGB", (2048, 2048)).save(buffer, format="PNG")
 
     assert model_service.predict(buffer.getvalue())["category"]
+
+
+@pytest.mark.parametrize(
+    ("cpu_max", "expected"),
+    [
+        ("50000 100000\n", 1),
+        ("10000 100000\n", 1),
+        ("200000 100000\n", 2),
+        ("150000 100000\n", 1),
+        ("max 100000\n", None),
+        ("garbage\n", None),
+        ("100000 0\n", None),
+    ],
+)
+def test_cpu_quota_threads_reads_cgroup_limit(tmp_path, cpu_max, expected):
+    path = tmp_path / "cpu.max"
+    path.write_text(cpu_max)
+    assert cpu_quota_threads(path) == expected
+
+
+def test_cpu_quota_threads_without_cgroup_file(tmp_path):
+    assert cpu_quota_threads(tmp_path / "missing") is None

@@ -427,14 +427,14 @@ def test_default_settings_use_existing_checkpoint_location(monkeypatch):
         "backend",
         "app",
         "models",
-        "sortify_v2.pth",
+        "sortify_v3.pth",
     )
 
 
 def test_default_checkpoint_loads_real_model():
     from backend.app.services.model_service import DEFAULT_MODEL_PATH
 
-    assert DEFAULT_MODEL_PATH.is_file(), "bundled sortify_v2.pth is missing"
+    assert DEFAULT_MODEL_PATH.is_file(), "bundled sortify_v3.pth is missing"
     ModelService.reset_instance()
     try:
         svc = ModelService(model_path=DEFAULT_MODEL_PATH, device="cpu")
@@ -443,6 +443,23 @@ def test_default_checkpoint_loads_real_model():
         result = svc.predict(create_test_image())
         assert result["is_mock"] is False
         assert result["category"] in svc.class_names
+        assert isinstance(result["in_domain"], bool)
+    finally:
+        ModelService.reset_instance()
+
+
+def test_rollback_checkpoint_still_loads():
+    from backend.app.services.model_service import DEFAULT_MODEL_PATH
+
+    rollback = DEFAULT_MODEL_PATH.with_name("sortify_v2.pth")
+    assert rollback.is_file(), "bundled rollback sortify_v2.pth is missing"
+    ModelService.reset_instance()
+    try:
+        svc = ModelService(model_path=rollback, device="cpu")
+        assert isinstance(svc.model, models.MobileNetV2)
+        result = svc.predict(create_test_image())
+        assert result["is_mock"] is False
+        assert "in_domain" not in result
     finally:
         ModelService.reset_instance()
 

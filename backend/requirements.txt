@@ -18,3 +18,5 @@ firebase-admin>=6.5.0
 torch>=2.2.0
 torchvision>=0.17.0
 Pillow>=10.0.0
+# MobileCLIP2-S0 encoder (fastvit_mci0) used by the sortify_v3 checkpoint
+timm>=1.0.31,<2

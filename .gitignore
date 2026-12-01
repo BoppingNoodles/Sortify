@@ -45,8 +45,10 @@ backend/serviceAccountKey.json
 *.onnx
 # Reviewed portable artifact for issue #65; keep other model outputs ignored.
 !ml/models/sortify_v2.onnx
-# Reviewed v2 checkpoint the backend image serves (SHA-256 7e16048b...303078).
+# Previous MobileNetV2 checkpoint kept for rollback (SHA-256 7e16048b...303078).
 !backend/app/models/sortify_v2.pth
+# MobileCLIP2-S0 checkpoint the backend image serves (SHA-256 85f2a778...9f83a5).
+!backend/app/models/sortify_v3.pth
 *.tflite
 *.zip
 
