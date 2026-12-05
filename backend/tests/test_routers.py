@@ -5,7 +5,8 @@ import io
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.app.main import app
+from backend.app.main import app, fastapi_app
+from backend.app.routers.auth import verify_firebase_token
 from backend.app.services.inference import ModelService
 
 client = TestClient(app)
@@ -91,11 +92,21 @@ def test_rules_endpoint_get_all():
 
 
 def test_auth_me_endpoint_success():
-    response = client.get("/api/auth/me", headers=AUTH_HEADERS)
+    fastapi_app.dependency_overrides[verify_firebase_token] = lambda: {
+        "uid": "firebase-uid-123",
+        "email": "alex@berkeley.edu",
+        "name": "Alex",
+        "email_verified": True,
+    }
+    try:
+        response = client.get("/api/auth/me", headers=AUTH_HEADERS)
+    finally:
+        fastapi_app.dependency_overrides.pop(verify_firebase_token, None)
     assert response.status_code == 200
     data = response.json()
-    assert "uid" in data
-    assert "email" in data
+    assert data["uid"] == "firebase-uid-123"
+    assert data["email"] == "alex@berkeley.edu"
+    assert data["display_name"] == "Alex"
     assert "current_streak" in data
 
 
@@ -110,13 +121,21 @@ def test_auth_me_endpoint_unauthorized():
 
 
 def test_auth_verify_endpoint():
-    # Valid auth header
-    response = client.post(
-        "/api/auth/verify",
-        headers={"Authorization": "Bearer test-token"},
-    )
+    fastapi_app.dependency_overrides[verify_firebase_token] = lambda: {
+        "uid": "firebase-uid-123",
+        "email": "alex@berkeley.edu",
+        "email_verified": True,
+    }
+    try:
+        response = client.post(
+            "/api/auth/verify",
+            headers={"Authorization": "Bearer test-token"},
+        )
+    finally:
+        fastapi_app.dependency_overrides.pop(verify_firebase_token, None)
     assert response.status_code == 200
     assert response.json()["valid"] is True
+    assert response.json()["uid"] == "firebase-uid-123"
 
     # Missing auth header
     bad_resp = client.post("/api/auth/verify")
