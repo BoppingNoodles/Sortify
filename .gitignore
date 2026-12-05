@@ -47,8 +47,9 @@ backend/serviceAccountKey.json
 !ml/models/sortify_v2.onnx
 # Previous MobileNetV2 checkpoint kept for rollback (SHA-256 7e16048b...303078).
 !backend/app/models/sortify_v2.pth
-# MobileCLIP2-S0 checkpoint the backend image serves (SHA-256 85f2a778...9f83a5).
+# MobileCLIP2-S0 checkpoint & ONNX export the backend image serves.
 !backend/app/models/sortify_v3.pth
+!backend/app/models/sortify_v3.onnx
 *.tflite
 *.zip
 
