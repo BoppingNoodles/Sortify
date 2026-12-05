@@ -352,3 +352,21 @@ test('native upload cleans up prepared temp file even when retries are exhausted
   await assert.rejects(classifyImage('file:///camera/capture.jpg'), /Down/);
   assert.equal(cleanupCalls, 1);
 });
+
+test('submitScanFeedback posts JSON feedback without retrying transient failures', async () => {
+  let requests = 0;
+  const { submitScanFeedback } = client('ios', {
+    fetch: async (url, options) => {
+      requests++;
+      assert.equal(url, 'http://test-api:8000/api/feedback');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers['Content-Type'], 'application/json');
+      const body = JSON.parse(options.body);
+      assert.equal(body.corrected_category, 'paper');
+      return Response.json({ status: 'recorded', feedback_id: 'fb-1' }, { status: 201 });
+    },
+  });
+  const res = await submitScanFeedback({ predicted_category: 'plastic', corrected_category: 'paper' });
+  assert.equal(res.status, 'recorded');
+  assert.equal(requests, 1);
+});

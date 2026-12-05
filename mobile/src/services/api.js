@@ -307,3 +307,16 @@ export async function fetchLocationRules(location = 'berkeley') {
     },
   }));
 }
+
+export async function submitScanFeedback(payload) {
+  const url = `${API_BASE_URL}/api/feedback`;
+
+  return requestWithRetry(url, () => ({
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  }), 0);
+}
