@@ -1,4 +1,4 @@
-"""Request logging middleware.
+"""Pure ASGI request telemetry logging middleware.
 
 Log line format from the implementation plan:
 ``[METHOD] /path - Client IP - Status Code - Elapsed Time (ms)``
@@ -6,37 +6,50 @@ Log line format from the implementation plan:
 
 import logging
 import time
-
-from starlette.middleware.base import BaseHTTPMiddleware
+from typing import Any
 
 logger = logging.getLogger("sortify.api")
 
 
-class TelemetryMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
+class TelemetryMiddleware:
+    """Zero-stream-buffering ASGI middleware for HTTP request latency logging."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
         start = time.perf_counter()
-        client_ip = request.client.host if request and request.client else "unknown"
-        path = request.url.path
-        if request.url.query:
-            path = f"{path}?{request.url.query}"
+        client = scope.get("client")
+        client_ip = client[0] if client else "unknown"
+        method = scope.get("method", "GET")
+        path = scope.get("path", "/")
+        raw_query = scope.get("query_string") or b""
+        if raw_query:
+            path = f"{path}?{raw_query.decode('latin-1')}"
+
+        status_code = 500
+
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message["status"])
+            await send(message)
+
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_wrapper)
         except Exception:
-            self._log(request.method, path, client_ip, 500, _elapsed_ms(start))
+            self._log(method, path, client_ip, status_code, _elapsed_ms(start))
             raise
-        self._log(
-            request.method,
-            path,
-            client_ip,
-            response.status_code,
-            _elapsed_ms(start),
-        )
-        return response
+        self._log(method, path, client_ip, status_code, _elapsed_ms(start))
 
     @staticmethod
     def _log(
         method: str, path: str, client_ip: str, status_code: int, elapsed_ms: float
-    ):
+    ) -> None:
         try:
             logger.info(
                 "[%s] %s - %s - %s - %.1fms",
