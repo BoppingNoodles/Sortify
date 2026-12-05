@@ -2,6 +2,7 @@
 
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
+import { prepareImageForUpload } from './imagePrep';
 
 // Emulator and localhost defaults. Physical devices use EXPO_PUBLIC_API_URL.
 const DEV_API_URL = Platform.select({
@@ -247,33 +248,53 @@ export async function classifyImage(imageUri, location = 'berkeley', maxRetries 
     filename = `photo.${extensions[webBlob.type]}`;
   }
 
-  return requestWithRetry(url, () => {
-    // Create fresh FormData for every retry.
-    const formData = new FormData();
+  let uploadUri = imageUri;
+  let uploadFilename = filename;
+  let uploadType = type;
+  let cleanupPrepared = () => {};
 
-    if (Platform.OS === 'web') {
-      formData.append('file', webBlob, filename);
-    } else {
-      // Expo SDK 52+ replaces global fetch with expo/fetch, which rejects
-      // React Native's { uri, name, type } parts ("Unsupported FormDataPart
-      // implementation"). It accepts any part exposing bytes(), and takes the
-      // multipart filename and Content-Type from name/type, which the backend
-      // validates strictly.
-      formData.append('file', {
-        name: filename,
-        type,
-        bytes: () => new File(imageUri).bytes(),
-      });
+  if (Platform.OS !== 'web') {
+    const prepared = await prepareImageForUpload(imageUri);
+    uploadUri = prepared.uri || imageUri;
+    cleanupPrepared = prepared.cleanup || (() => {});
+    if (prepared.resized) {
+      // SaveFormat.JPEG always emits JPEG bytes even if the input was PNG/WebP.
+      uploadFilename = 'photo.jpg';
+      uploadType = 'image/jpeg';
     }
+  }
 
-    return {
-      method: 'POST',
-      body: formData,
-      headers: {
-        Accept: 'application/json',
-      },
-    };
-  }, maxRetries);
+  try {
+    return await requestWithRetry(url, () => {
+      // Create fresh FormData for every retry.
+      const formData = new FormData();
+
+      if (Platform.OS === 'web') {
+        formData.append('file', webBlob, uploadFilename);
+      } else {
+        // Expo SDK 52+ replaces global fetch with expo/fetch, which rejects
+        // React Native's { uri, name, type } parts ("Unsupported FormDataPart
+        // implementation"). It accepts any part exposing bytes(), and takes the
+        // multipart filename and Content-Type from name/type, which the backend
+        // validates strictly.
+        formData.append('file', {
+          name: uploadFilename,
+          type: uploadType,
+          bytes: () => new File(uploadUri).bytes(),
+        });
+      }
+
+      return {
+        method: 'POST',
+        body: formData,
+        headers: {
+          Accept: 'application/json',
+        },
+      };
+    }, maxRetries);
+  } finally {
+    cleanupPrepared();
+  }
 }
 
 export async function fetchLocationRules(location = 'berkeley') {
@@ -285,4 +306,17 @@ export async function fetchLocationRules(location = 'berkeley') {
       Accept: 'application/json',
     },
   }));
+}
+
+export async function submitScanFeedback(payload) {
+  const url = `${API_BASE_URL}/api/feedback`;
+
+  return requestWithRetry(url, () => ({
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  }), 0);
 }

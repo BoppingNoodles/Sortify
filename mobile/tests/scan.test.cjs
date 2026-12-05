@@ -633,6 +633,7 @@ test('a history save failure still renders the classification with a warning', a
   assert.equal(params.historySaved, false);
 
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native,
     '../styles/theme': theme,
@@ -655,6 +656,7 @@ test('a history save failure still renders the classification with a warning', a
 
 test('result styles use native-compatible category colors for every backend color label', async () => {
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native, '../styles/theme': theme,
   }).default;
@@ -670,7 +672,7 @@ test('result styles use native-compatible category colors for every backend colo
     const badge = renderer.root.findAllByType('Text')
       .find(({ props }) => props.children === category.toUpperCase()).parent;
     assert.equal(badge.props.style[1].backgroundColor, theme.COLORS.bins[category]);
-    assert.equal(renderer.root.findByType('TouchableOpacity').props.style.backgroundColor, theme.COLORS.design.green);
+    assert.equal(renderer.root.findAllByType('TouchableOpacity')[0].props.style.backgroundColor, theme.COLORS.design.green);
     await act(async () => renderer.unmount());
   }
 });
@@ -678,6 +680,7 @@ test('result styles use native-compatible category colors for every backend colo
 test('result item name and background follow the current appearance', async (t) => {
   let scheme = 'dark';
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': { ...native, useColorScheme: () => scheme },
     '../styles/theme': theme,
@@ -706,6 +709,7 @@ test('result item name and background follow the current appearance', async (t) 
 
 test('result bounds confidence and displays the backend disposal guidance', async () => {
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native,
     '../styles/theme': theme,
@@ -748,6 +752,7 @@ test('capture retake opens the camera without a bin, History entry, or points', 
   assert.equal(params.category, undefined);
 
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native,
     '../styles/theme': theme,
@@ -796,6 +801,7 @@ test('confidence cutoff flags results strictly below 0.60', () => {
 
 test('not-sure result shows the best guess, alternatives and a retake path', async (t) => {
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native,
     '../styles/theme': theme,
@@ -835,12 +841,13 @@ test('not-sure result shows the best guess, alternatives and a retake path', asy
   assert.ok(!labels.some((label) => label.includes('be saved to History')));
   const badge = renderer.root.findAllByType('Text').find(({ props }) => props.children === 'NOT SURE').parent;
   assert.equal(badge.props.style[1].backgroundColor, theme.COLORS.design.streak);
-  await act(async () => { renderer.root.findByType('TouchableOpacity').props.onPress(); });
+  await act(async () => { renderer.root.findAllByType('TouchableOpacity')[0].props.onPress(); });
   assert.equal(wentBack, 1);
 });
 
 test('confident results keep the normal layout', async (t) => {
   const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': { submitScanFeedback: async () => ({ status: 'recorded' }) },
     '../services/confidence': confidence,
     'react-native': native,
     '../styles/theme': theme,
@@ -859,4 +866,87 @@ test('confident results keep the normal layout', async (t) => {
   assert.ok(labels.includes('Scan Another Item'));
   assert.ok(!labels.includes('NOT SURE'));
   assert.ok(!labels.includes('Not added to History.'));
+});
+
+test('result screen lets users submit a bin correction non-blockingly', async (t) => {
+  const submitted = [];
+  const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': {
+      submitScanFeedback: async (payload) => {
+        submitted.push(payload);
+        return { status: 'recorded' };
+      },
+    },
+    '../services/confidence': confidence,
+    'react-native': native,
+    '../styles/theme': theme,
+  }).default;
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(ResultScreen, {
+      route: { params: { category: 'plastic', confidence: 0.55, uncertain: true, location: 'berkeley' } },
+      navigation: { goBack() {} },
+    }));
+  });
+  t.after(async () => { await act(async () => renderer.unmount()); });
+
+  const toggle = renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Wrong bin? Suggest correction'));
+  assert.ok(toggle);
+  await act(async () => { toggle.props.onPress(); });
+
+  const paperChip = renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Paper'));
+  assert.ok(paperChip);
+  await act(async () => { await paperChip.props.onPress(); });
+
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].predicted_category, 'plastic');
+  assert.equal(submitted[0].corrected_category, 'paper');
+  assert.ok(
+    renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Thanks \u2014 noted as Paper.'),
+  );
+});
+
+test('result screen keeps bin chips open for retry after feedback failure', async (t) => {
+  let attempts = 0;
+  const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': {
+      submitScanFeedback: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('Network error');
+        return { status: 'recorded' };
+      },
+    },
+    '../services/confidence': confidence,
+    'react-native': native,
+    '../styles/theme': theme,
+  }).default;
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(ResultScreen, {
+      route: { params: { category: 'plastic', confidence: 0.9, location: 'berkeley' } },
+      navigation: { goBack() {} },
+    }));
+  });
+  t.after(async () => { await act(async () => renderer.unmount()); });
+
+  const toggle = renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Wrong bin? Suggest correction'));
+  await act(async () => { toggle.props.onPress(); });
+
+  const findPaperChip = () => renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Paper'));
+
+  await act(async () => { await findPaperChip().props.onPress(); });
+  assert.ok(
+    renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Could not send feedback right now. Tap a bin to try again.'),
+  );
+  // Chips remain visible so the user can retry immediately.
+  assert.ok(findPaperChip());
+  await act(async () => { await findPaperChip().props.onPress(); });
+  assert.equal(attempts, 2);
+  assert.ok(
+    renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Thanks \u2014 noted as Paper.'),
+  );
 });
