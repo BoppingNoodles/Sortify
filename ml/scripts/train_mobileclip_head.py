@@ -263,6 +263,57 @@ def score_service(service: ModelService, groups):
     return tally(groups, statuses), rows
 
 
+def score_borderline_tta(
+    model: MobileClipClassifier,
+    groups,
+    *,
+    low: float = 0.45,
+    high: float = 0.72,
+):
+    """Ablate 2-crop logit averaging ([full_256, center_crop_256]) on borderline scans."""
+    plain = mobileclip_transform()
+    tight = transforms.Compose(
+        [
+            transforms.Resize(288),
+            transforms.CenterCrop(INPUT_SIZE),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.0, 0.0, 0.0], std=[1.0, 1.0, 1.0]),
+        ]
+    )
+    statuses = []
+    with torch.inference_mode():
+        for photo in flatten(groups):
+            image = decode_image(photo.read())
+            x1 = plain(image).unsqueeze(0)
+            logits1, sim1 = model.classify(x1)
+            probs1 = torch.softmax(logits1, dim=1)[0]
+            top_prob = float(probs1.max().item())
+            nearest = float(sim1[0].item()) if sim1 is not None else 1.0
+            if (
+                low <= top_prob < high
+                or abs(nearest - float(model.ood_threshold)) < 0.05
+            ):
+                x2 = tight(image).unsqueeze(0)
+                logits2, sim2 = model.classify(x2)
+                probs = torch.softmax(0.5 * (logits1 + logits2), dim=1)[0]
+                if sim2 is not None:
+                    nearest = max(nearest, float(sim2[0].item()))
+            else:
+                probs = probs1
+            conf, pred = float(probs.max().item()), int(probs.argmax().item())
+            in_domain = nearest >= float(model.ood_threshold)
+            accepted = round(conf, 4) >= UNCERTAIN_BELOW and in_domain
+            if not accepted:
+                statuses.append("uncertain")
+            elif photo.label == NON_WASTE:
+                statuses.append("accepted_non_waste")
+            else:
+                statuses.append(
+                    "correct" if DEFAULT_CLASSES[pred] == photo.label else "wrong"
+                )
+    return tally(groups, statuses)
+
+
 TRAIN_THREADS = 8
 
 

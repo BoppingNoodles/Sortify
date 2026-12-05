@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
 import os
 import threading
@@ -46,6 +47,89 @@ class _CpuDevice:
 
     def __str__(self) -> str:
         return self.type
+
+
+class ItemPrototypeMatcher:
+    """Match an L2-normalized embedding to a fine-grained item inside one bin."""
+
+    def __init__(
+        self,
+        categories: list[str],
+        labels: list[str],
+        matrix: np.ndarray,
+        threshold: float = 0.45,
+    ) -> None:
+        self.categories = categories
+        self.labels = labels
+        self.matrix = matrix.astype(np.float32, copy=False)
+        self.threshold = float(threshold)
+
+    @classmethod
+    def from_file(cls, path: Path) -> ItemPrototypeMatcher | None:
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            entries = payload.get("prototypes") or []
+            if not entries:
+                return None
+            categories: list[str] = []
+            labels: list[str] = []
+            vectors: list[list[float]] = []
+            for entry in entries:
+                cat = str(entry["category"]).strip().lower()
+                name = str(entry["item_name"]).strip()
+                vec = entry["embedding"]
+                if not cat or not name or not isinstance(vec, list) or not vec:
+                    continue
+                vec_arr = np.asarray(vec, dtype=np.float32)
+                if (
+                    vec_arr.ndim != 1
+                    or not np.isfinite(vec_arr).all()
+                    or float(np.linalg.norm(vec_arr)) <= 0.0
+                ):
+                    continue
+                categories.append(cat)
+                labels.append(name)
+                vectors.append(vec_arr)
+            if not vectors:
+                return None
+            matrix = np.stack(vectors, axis=0)
+            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+            norms = np.where(norms > 0, norms, 1.0)
+            matrix = matrix / norms
+            return cls(
+                categories=categories,
+                labels=labels,
+                matrix=matrix,
+                threshold=float(payload.get("threshold", 0.45)),
+            )
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Failed to load item prototypes from %s: %s", path, exc)
+            return None
+
+    def match(self, embedding: np.ndarray | None, predicted_category: str) -> str:
+        if embedding is None or self.matrix.size == 0:
+            return predicted_category.title()
+        vec = np.asarray(embedding, dtype=np.float32).reshape(-1)
+        if vec.shape[0] != self.matrix.shape[1] or not np.isfinite(vec).all():
+            return predicted_category.title()
+        norm = float(np.linalg.norm(vec))
+        if norm <= 0.0:
+            return predicted_category.title()
+        vec = vec / norm
+
+        target_cat = predicted_category.strip().lower()
+        indices = [i for i, cat in enumerate(self.categories) if cat == target_cat]
+        if not indices:
+            return predicted_category.title()
+
+        scores = self.matrix[indices] @ vec
+        best_pos = int(np.argmax(scores))
+        best_score = float(scores[best_pos])
+        if isfinite(best_score) and best_score >= self.threshold:
+            return self.labels[indices[best_pos]]
+        return predicted_category.title()
 
 
 def cpu_quota_threads(cpu_max: Path = CGROUP_CPU_MAX) -> int | None:
@@ -183,6 +267,7 @@ class ModelService:
                 list(class_names) if class_names else list(DEFAULT_CLASSES)
             )
             self.transform: Any = self._initial_transform()
+            self.item_matcher: ItemPrototypeMatcher | None = self._load_item_matcher()
             self._load_attempted = False
             self._load_lock = threading.Lock()
 
@@ -213,6 +298,15 @@ class ModelService:
                 "std": [0.229, 0.224, 0.225],
             }
         )
+
+    def _load_item_matcher(self) -> ItemPrototypeMatcher | None:
+        raw_path = getattr(settings, "ITEM_PROTOTYPES_PATH", None)
+        if not raw_path:
+            return None
+        proto_path = Path(raw_path)
+        if not proto_path.is_absolute():
+            proto_path = Path(__file__).resolve().parents[3] / proto_path
+        return ItemPrototypeMatcher.from_file(proto_path)
 
     def _resolve_backend_mode(self) -> str:
         pref = str(getattr(settings, "INFERENCE_BACKEND", "auto")).strip().lower()
@@ -464,12 +558,53 @@ class ModelService:
             return self._predict_onnx(img, start_time)
         return self._predict_torch(img, start_time)
 
+    def _build_prediction_result(
+        self,
+        *,
+        predicted_label: str,
+        confidence: float,
+        alternatives: list[dict[str, Any]],
+        start_time: float,
+        embedding_vec: np.ndarray | None,
+        nearest_similarity: float | None,
+    ) -> dict[str, Any]:
+        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.info(
+            "[INFERENCE] Predicted %s (%.2f%%) in %.2fms",
+            predicted_label,
+            confidence * 100,
+            elapsed_ms,
+        )
+        item_name = (
+            self.item_matcher.match(embedding_vec, predicted_label)
+            if self.item_matcher is not None and embedding_vec is not None
+            else predicted_label.title()
+        )
+        result: dict[str, Any] = {
+            "category": predicted_label,
+            "item_name": item_name,
+            "confidence": round(confidence, 4),
+            "alternatives": alternatives,
+            "is_mock": False,
+            "latency_ms": elapsed_ms,
+            "model_version": self.model_version,
+        }
+        if nearest_similarity is not None:
+            result["in_domain"] = bool(
+                isfinite(nearest_similarity)
+                and nearest_similarity >= float(self.model.ood_threshold)
+            )
+            result["domain_similarity"] = (
+                round(nearest_similarity, 4) if isfinite(nearest_similarity) else 0.0
+            )
+        return result
+
     def _predict_onnx(self, img: Image.Image, start_time: float) -> dict[str, Any]:
         batch = np.expand_dims(
             np.asarray(self.transform(img), dtype=np.float32), axis=0
         )
         try:
-            logits, similarity, _embedding = self.model.predict_batch(batch)
+            logits, similarity, embedding = self.model.predict_batch(batch)
             probabilities = softmax(logits, axis=1)[0]
             if not np.isfinite(probabilities).all():
                 raise RuntimeError("Model produced non-finite probabilities")
@@ -491,32 +626,14 @@ class ModelService:
             logger.error("[INFERENCE] ONNX forward pass failed: %s", exc)
             raise RuntimeError(f"Inference execution failed: {exc}") from exc
 
-        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
-        logger.info(
-            "[INFERENCE] Predicted %s (%.2f%%) in %.2fms",
-            predicted_label,
-            confidence * 100,
-            elapsed_ms,
+        return self._build_prediction_result(
+            predicted_label=predicted_label,
+            confidence=confidence,
+            alternatives=alternatives,
+            start_time=start_time,
+            embedding_vec=embedding[0] if embedding is not None else None,
+            nearest_similarity=float(similarity[0]) if similarity is not None else None,
         )
-
-        result: dict[str, Any] = {
-            "category": predicted_label,
-            "item_name": predicted_label.title(),
-            "confidence": round(confidence, 4),
-            "alternatives": alternatives,
-            "is_mock": False,
-            "latency_ms": elapsed_ms,
-            "model_version": self.model_version,
-        }
-        if similarity is not None:
-            nearest = float(similarity[0])
-            result["in_domain"] = bool(
-                isfinite(nearest) and nearest >= float(self.model.ood_threshold)
-            )
-            result["domain_similarity"] = (
-                round(nearest, 4) if isfinite(nearest) else 0.0
-            )
-        return result
 
     def _predict_torch(self, img: Image.Image, start_time: float) -> dict[str, Any]:
         import torch
@@ -536,8 +653,15 @@ class ModelService:
         try:
             with torch.no_grad():
                 similarity = None
+                embedding_vec: np.ndarray | None = None
                 if isinstance(self.model, MobileClipClassifier):
-                    outputs, similarity = self.model.classify(tensor)
+                    emb_tensor = self.model.embed(tensor)
+                    outputs = self.model.head(emb_tensor)
+                    if self.model.ood_bank.shape[0] > 0:
+                        similarity = (
+                            (emb_tensor @ self.model.ood_bank.T).max(dim=1).values
+                        )
+                    embedding_vec = emb_tensor[0].detach().cpu().numpy()
                 else:
                     outputs = self.model(tensor)
                 probabilities = torch.nn.functional.softmax(outputs, dim=1)[0]
@@ -568,32 +692,16 @@ class ModelService:
             logger.error("[INFERENCE] Forward pass failed on %s: %s", self.device, exc)
             raise RuntimeError(f"Inference execution failed: {exc}") from exc
 
-        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
-        logger.info(
-            "[INFERENCE] Predicted %s (%.2f%%) in %.2fms",
-            predicted_label,
-            confidence * 100,
-            elapsed_ms,
+        return self._build_prediction_result(
+            predicted_label=predicted_label,
+            confidence=confidence,
+            alternatives=alternatives,
+            start_time=start_time,
+            embedding_vec=embedding_vec,
+            nearest_similarity=float(similarity[0].item())
+            if similarity is not None
+            else None,
         )
-
-        result: dict[str, Any] = {
-            "category": predicted_label,
-            "item_name": predicted_label.title(),
-            "confidence": round(confidence, 4),
-            "alternatives": alternatives,
-            "is_mock": False,
-            "latency_ms": elapsed_ms,
-            "model_version": self.model_version,
-        }
-        if similarity is not None:
-            nearest = float(similarity[0].item())
-            result["in_domain"] = bool(
-                isfinite(nearest) and nearest >= float(self.model.ood_threshold)
-            )
-            result["domain_similarity"] = (
-                round(nearest, 4) if isfinite(nearest) else 0.0
-            )
-        return result
 
 
 # Global singleton instance; containers can set SORTIFY_DEFER_MODEL_LOAD=1
