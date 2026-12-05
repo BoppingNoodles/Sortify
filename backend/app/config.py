@@ -17,9 +17,7 @@ ROOT_DIR = BACKEND_DIR.parent
 # sortify_v2.pth stay bundled for rollback/PyTorch tooling via MODEL_PATH.
 DEFAULT_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.onnx"
 DEFAULT_TORCH_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.pth"
-DEFAULT_ITEM_PROTOTYPES_PATH = (
-    BACKEND_DIR / "app" / "models" / "item_prototypes.json"
-)
+DEFAULT_ITEM_PROTOTYPES_PATH = BACKEND_DIR / "app" / "models" / "item_prototypes.json"
 
 
 class Settings(BaseSettings):
