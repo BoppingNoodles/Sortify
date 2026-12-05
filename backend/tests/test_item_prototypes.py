@@ -4,6 +4,7 @@ import io
 import json
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -51,6 +52,9 @@ def test_real_classify_response_uses_item_prototype_subtip(monkeypatch):
     from backend.app.routers.classify import get_model_service
 
     service: ModelService = get_model_service()
+    service.ensure_loaded()
+    if service.model is None:
+        pytest.skip("onnxruntime model not loaded")
     assert service.item_matcher is not None
 
     # Stub runner to return a deterministic plastic prediction with embedding aligned

@@ -15,7 +15,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset
@@ -115,8 +114,8 @@ class CachedTeacherDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, int, torch.Tensor]:
         path, label_idx, teacher_logits = self.samples[idx]
-        with Image.open(path) as img:
-            tensor = self.transform(img.convert("RGB"))
+        img = decode_image(path.read_bytes())
+        tensor = self.transform(img)
         return tensor, label_idx, torch.from_numpy(teacher_logits)
 
 
@@ -199,8 +198,8 @@ def train_distilled_student(
         correct = 0
         with torch.inference_mode():
             for path, label_idx in val_files:
-                with Image.open(path) as img:
-                    tensor = eval_tfm(img.convert("RGB")).unsqueeze(0)
+                img = decode_image(path.read_bytes())
+                tensor = eval_tfm(img).unsqueeze(0)
                 pred = int(student(tensor).argmax(dim=1).item())
                 correct += int(pred == label_idx)
         val_acc = correct / len(val_files)

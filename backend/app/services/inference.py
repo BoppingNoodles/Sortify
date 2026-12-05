@@ -82,12 +82,19 @@ class ItemPrototypeMatcher:
                 vec = entry["embedding"]
                 if not cat or not name or not isinstance(vec, list) or not vec:
                     continue
+                vec_arr = np.asarray(vec, dtype=np.float32)
+                if (
+                    vec_arr.ndim != 1
+                    or not np.isfinite(vec_arr).all()
+                    or float(np.linalg.norm(vec_arr)) <= 0.0
+                ):
+                    continue
                 categories.append(cat)
                 labels.append(name)
-                vectors.append(vec)
+                vectors.append(vec_arr)
             if not vectors:
                 return None
-            matrix = np.asarray(vectors, dtype=np.float32)
+            matrix = np.stack(vectors, axis=0)
             norms = np.linalg.norm(matrix, axis=1, keepdims=True)
             norms = np.where(norms > 0, norms, 1.0)
             matrix = matrix / norms

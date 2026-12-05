@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import torch
 from PIL import Image
 
@@ -20,6 +21,7 @@ def test_distillation_loss_is_finite_and_differentiable():
 
 
 def test_train_distilled_student_saves_reloadable_checkpoint(tmp_path: Path):
+    pytest.importorskip("onnxruntime")
     train_dir = tmp_path / "train"
     val_dir = tmp_path / "val"
     for split_dir in (train_dir, val_dir):
