@@ -10,7 +10,6 @@ import statistics
 import time
 from typing import Any
 
-import torch
 from PIL import Image
 
 from backend.app.services.model_service import ModelService, model_service
@@ -98,10 +97,11 @@ def run_inference_benchmark(
     image_specs = specs or BENCHMARK_IMAGE_SPECS
     bench_service = service or model_service
 
-    if force_cpu:
+    if force_cpu and hasattr(bench_service.model, "to"):
+        import torch
+
         bench_service.device = torch.device("cpu")
-        if bench_service.model is not None:
-            bench_service.model = bench_service.model.to("cpu")
+        bench_service.model = bench_service.model.to("cpu")
 
     # Pre-generate image payloads
     image_payloads = [
@@ -117,13 +117,18 @@ def run_inference_benchmark(
     results: list[dict[str, Any]] = []
     latencies: list[float] = []
 
+    def _sync_cuda() -> None:
+        if getattr(bench_service.device, "type", "cpu") == "cuda":
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+
     for index, (spec, payload) in enumerate(image_payloads, 1):
-        if bench_service.device.type == "cuda" and torch.cuda.is_available():
-            torch.cuda.synchronize()
+        _sync_cuda()
         start = time.perf_counter()
         prediction = bench_service.predict(payload)
-        if bench_service.device.type == "cuda" and torch.cuda.is_available():
-            torch.cuda.synchronize()
+        _sync_cuda()
         elapsed_ms = (time.perf_counter() - start) * 1000.0
 
         latencies.append(elapsed_ms)

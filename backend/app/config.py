@@ -13,9 +13,9 @@ from pydantic_settings import (
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = BACKEND_DIR.parent
-# MobileCLIP2-S0 head + non-waste gate; sortify_v2.pth (MobileNetV2) stays
-# bundled for rollback via MODEL_PATH.
-DEFAULT_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.pth"
+# ONNX Runtime MobileCLIP2-S0 graph + non-waste gate; sortify_v3.pth and
+# sortify_v2.pth stay bundled for rollback/PyTorch tooling via MODEL_PATH.
+DEFAULT_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.onnx"
 
 
 class Settings(BaseSettings):
@@ -34,7 +34,15 @@ class Settings(BaseSettings):
     API_V1_STR: str = Field(default="/api", description="API route prefix")
     MODEL_PATH: str = Field(
         default=str(DEFAULT_MODEL_PATH),
-        description="Path to model weights checkpoint",
+        description="Path to model weights checkpoint or ONNX graph",
+    )
+    INFERENCE_BACKEND: Literal["auto", "onnx", "torch"] = Field(
+        default="auto",
+        description="Inference runtime engine ('auto', 'onnx', or 'torch')",
+    )
+    MODEL_VERSION: str | None = Field(
+        default=None,
+        description="Optional explicit model version header override",
     )
     CORS_ORIGINS: list[str] | str = Field(
         default=[

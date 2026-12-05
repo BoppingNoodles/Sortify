@@ -1,25 +1,31 @@
-"""PyTorch model inference singleton service for Sortify."""
+"""Model inference singleton service supporting ONNX Runtime and PyTorch."""
+
+from __future__ import annotations
 
 import io
 import logging
+import os
 import threading
 import time
+from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import torch
+import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 from PIL.Image import DecompressionBombError
-from torchvision import transforms
 
 from backend.app.core.config import DEFAULT_MODEL_PATH, settings
-from backend.app.services.mobileclip import (
-    MOBILECLIP_ARCH,
-    MobileClipClassifier,
-    mobileclip_transform,
+from backend.app.services.onnx_backend import (
+    OnnxImageTransform,
+    OnnxModelRunner,
+    softmax,
 )
 from backend.app.services.photo_quality import get_retake_reason
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 Image.MAX_IMAGE_PIXELS = 25_000_000
@@ -28,9 +34,18 @@ Image.MAX_IMAGE_PIXELS = 25_000_000
 MAX_DECODED_PIXELS = 4_194_304  # 2048 x 2048
 
 CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
+MOBILECLIP_ARCH = "mobileclip2_s0"
 
 # Canonical five-bin order for checkpoints without label metadata.
 DEFAULT_CLASSES = ["compost", "glass", "landfill", "paper", "plastic"]
+
+
+@dataclass(frozen=True)
+class _CpuDevice:
+    type: str = "cpu"
+
+    def __str__(self) -> str:
+        return self.type
 
 
 def cpu_quota_threads(cpu_max: Path = CGROUP_CPU_MAX) -> int | None:
@@ -69,11 +84,14 @@ def detect_architecture(checkpoint: Any) -> str:
     raise ValueError("Checkpoint does not identify a supported architecture")
 
 
-def build_model(arch: str, num_classes: int, bank_size: int = 0) -> torch.nn.Module:
-    """Build a supported architecture without downloading pretrained weights."""
+def build_model(arch: str, num_classes: int, bank_size: int = 0) -> Any:
+    """Build a supported PyTorch architecture without downloading pretrained weights."""
+    import torch
     from torchvision import models
 
     if arch == MOBILECLIP_ARCH:
+        from backend.app.services.mobileclip import MobileClipClassifier
+
         model = MobileClipClassifier(num_classes, bank_size)
     elif arch == "mobilenet_v2":
         model = models.mobilenet_v2(weights=None)
@@ -88,7 +106,6 @@ def build_model(arch: str, num_classes: int, bank_size: int = 0) -> torch.nn.Mod
 
 def decode_image(image_bytes: bytes) -> Image.Image:
     """Decode a scan using the production pixel limits and EXIF handling."""
-    # Validate and open image bytes, handling EXIF orientation and color formats
     try:
         with Image.open(io.BytesIO(image_bytes)) as raw_img:
             if raw_img.width <= 0 or raw_img.height <= 0:
@@ -96,16 +113,11 @@ def decode_image(image_bytes: bytes) -> Image.Image:
             if raw_img.width > 8192 or raw_img.height > 8192:
                 raise ValueError("Image dimensions exceed the 8192x8192 limit")
             # Decode JPEGs at a reduced DCT scale (no smaller than 448px).
-            # A full 12 MP phone photo decodes to ~36 MB per copy, which
-            # pushed the 512 MB Render instance over its memory limit.
             raw_img.draft("RGB", (448, 448))
-            # draft() shrinks JPEG sizes; anything still this large is a
-            # PNG/WebP (or bomb) that would be decoded at full resolution.
             if raw_img.width * raw_img.height > MAX_DECODED_PIXELS:
                 raise ValueError("Image resolution is too large to process")
             raw_img.load()
             try:
-                # In place: avoid a second full-size copy when no rotation.
                 ImageOps.exif_transpose(raw_img, in_place=True)
             except (TypeError, ValueError, OSError):
                 pass
@@ -123,12 +135,12 @@ def decode_image(image_bytes: bytes) -> Image.Image:
 
 
 class ModelService:
-    """Thread-safe singleton service for loading PyTorch weights and executing inference."""
+    """Thread-safe singleton service for loading ONNX/PyTorch weights and executing inference."""
 
-    _instance: "ModelService | None" = None
+    _instance: ModelService | None = None
     _lock: threading.Lock = threading.Lock()
 
-    def __new__(cls, *args: Any, **kwargs: Any) -> "ModelService":  # noqa: PYI034
+    def __new__(cls, *args: Any, **kwargs: Any) -> ModelService:  # noqa: PYI034
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -147,6 +159,8 @@ class ModelService:
         model_path: Path | str | None = None,
         class_names: list[str] | None = None,
         device: torch.device | str | None = None,
+        *,
+        defer_load: bool = False,
     ):
         with self._lock:
             if getattr(self, "_initialized", False):
@@ -158,59 +172,195 @@ class ModelService:
             if not self.model_path.is_absolute():
                 self.model_path = Path(__file__).resolve().parents[3] / self.model_path
 
-            if device is not None:
-                self.device = torch.device(device)
-            else:
-                self.device = torch.device(
-                    "cuda"
-                    if torch.cuda.is_available()
-                    else "mps"
-                    if torch.backends.mps.is_available()
-                    else "cpu"
-                )
-
-            # Cap CPU thread contention if running on CPU worker pool. Inside a
-            # container, more threads than the CPU quota get throttled and
-            # stretch tail latency several-fold, so never exceed the quota.
-            if self.device.type == "cpu":
-                threads = min(4, max(1, torch.get_num_threads()))
-                quota = cpu_quota_threads()
-                torch.set_num_threads(min(threads, quota) if quota else threads)
-
-            self.model: torch.nn.Module | None = None
+            self._requested_device = device
+            self.device: Any = self._resolve_initial_device(device)
+            self.model: Any = None
+            self.backend_name: str = "fallback"
+            self.model_version: str = (
+                getattr(settings, "MODEL_VERSION", None) or self.model_path.stem
+            )
             self.class_names = (
                 list(class_names) if class_names else list(DEFAULT_CLASSES)
             )
+            self.transform: Any = self._initial_transform()
+            self._load_attempted = False
+            self._load_lock = threading.Lock()
 
-            # Preserve the current API model's preprocessing contract.
-            self.transform = transforms.Compose(
-                [
-                    transforms.Resize((224, 224)),
-                    transforms.ToTensor(),
-                    transforms.Normalize(
-                        mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
-                    ),
-                ]
-            )
-
-            self._load_model()
+            if not defer_load:
+                self._load_model()
             self._initialized = True
 
+    def _initial_transform(self) -> Any:
+        if self._resolve_backend_mode() == "torch":
+            try:
+                from torchvision import transforms
+
+                return transforms.Compose(
+                    [
+                        transforms.Resize((224, 224)),
+                        transforms.ToTensor(),
+                        transforms.Normalize(
+                            mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
+                        ),
+                    ]
+                )
+            except ImportError:
+                pass
+        return OnnxImageTransform(
+            {
+                "resize": [224, 224],
+                "mean": [0.485, 0.456, 0.406],
+                "std": [0.229, 0.224, 0.225],
+            }
+        )
+
+    def _resolve_backend_mode(self) -> str:
+        pref = str(getattr(settings, "INFERENCE_BACKEND", "auto")).strip().lower()
+        if pref in {"onnx", "torch"}:
+            return pref
+        return "onnx" if self.model_path.suffix.lower() == ".onnx" else "torch"
+
+    def _resolve_initial_device(self, device: Any) -> Any:
+        if device is not None and not isinstance(device, str):
+            return device
+        if self._resolve_backend_mode() == "onnx":
+            dev_name = str(device).split(":")[0] if device else "cpu"
+            return _CpuDevice(dev_name)
+        import torch
+
+        if device is not None:
+            return torch.device(device)
+        return torch.device(
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps"
+            if torch.backends.mps.is_available()
+            else "cpu"
+        )
+
+    def _thread_budget(self, base_threads: int | None = None) -> int:
+        raw = base_threads if base_threads is not None else (os.cpu_count() or 1)
+        threads = min(4, max(1, raw))
+        quota = cpu_quota_threads()
+        return min(threads, quota) if quota else threads
+
+    def ensure_loaded(self) -> None:
+        """Load the configured model once if deferred during startup."""
+        with self._load_lock:
+            if self._load_attempted:
+                return
+            self._load_model()
+
+    def warmup(self) -> None:
+        """Warm up runtime buffers so the first scan avoids allocation latency."""
+        if self.model is None:
+            return
+        if isinstance(self.model, OnnxModelRunner):
+            self.model.warmup()
+            return
+        try:
+            import torch
+
+            size = getattr(self.transform.transforms[0], "size", (224, 224))
+            if isinstance(size, int):
+                h = w = size
+            else:
+                h, w = int(size[0]), int(size[1])
+            with torch.no_grad():
+                dummy = torch.zeros(1, 3, h, w, device=self.device)
+                if hasattr(self.model, "classify"):
+                    self.model.classify(dummy)
+                else:
+                    self.model(dummy)
+        except (RuntimeError, ValueError, TypeError, AttributeError, OSError) as exc:
+            logger.debug("Model warmup skipped: %s", exc)
+
     def _load_model(self) -> None:
-        """Loads weights into eval mode on target device if file exists, else sets fallback mode."""
+        """Load ONNX graph or PyTorch checkpoint, falling back gracefully if missing."""
+        self._load_attempted = True
         if not self.model_path.exists():
             logger.info(
                 "%s not found. Running ModelService in fallback mode.",
                 self.model_path,
             )
             self.model = None
+            self.backend_name = "fallback"
             return
+
+        if self._resolve_backend_mode() == "onnx":
+            self._load_onnx_model()
+        else:
+            self._load_torch_model()
+
+    def _load_onnx_model(self) -> None:
+        try:
+            threads = self._thread_budget()
+            runner = OnnxModelRunner(
+                self.model_path,
+                threads=threads,
+                default_classes=self.class_names,
+            )
+            self.class_names = list(runner.class_names)
+            self.transform = runner.transform
+            self.model = runner
+            self.backend_name = "onnx"
+            self.model_version = (
+                getattr(settings, "MODEL_VERSION", None) or runner.model_version
+            )
+            logger.info(
+                "Loaded ONNX model from %s (threads: %d, classes: %d)",
+                self.model_path,
+                threads,
+                len(self.class_names),
+            )
+        except (ImportError, OSError, RuntimeError, KeyError, ValueError) as exc:
+            logger.warning(
+                "Failed to load ONNX model from %s: %s. Running in fallback mode.",
+                self.model_path,
+                exc,
+            )
+            self.model = None
+            self.backend_name = "fallback"
+
+    def _load_torch_model(self) -> None:
+        try:
+            import torch
+            from torchvision import transforms
+
+            from backend.app.services.mobileclip import (
+                MobileClipClassifier,
+                mobileclip_transform,
+            )
+        except ImportError as exc:
+            logger.warning(
+                "PyTorch dependencies unavailable for %s: %s. Running in fallback mode.",
+                self.model_path,
+                exc,
+            )
+            self.model = None
+            self.backend_name = "fallback"
+            return
+
+        if isinstance(self.device, _CpuDevice):
+            self.device = torch.device(self._requested_device or self.device.type)
+
+        if self.device.type == "cpu":
+            torch.set_num_threads(self._thread_budget(torch.get_num_threads()))
+
+        self.transform = transforms.Compose(
+            [
+                transforms.Resize((224, 224)),
+                transforms.ToTensor(),
+                transforms.Normalize(
+                    mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
+                ),
+            ]
+        )
 
         try:
             checkpoint = torch.load(self.model_path, map_location=self.device)
             arch = detect_architecture(checkpoint)
 
-            # 1. Unpack checkpoint metadata and state dict before building the network head
             if isinstance(checkpoint, dict):
                 if "class_names" in checkpoint:
                     if not isinstance(checkpoint["class_names"], (list, tuple)):
@@ -251,13 +401,16 @@ class ModelService:
                 arch, num_classes, bank.shape[0] if bank is not None else 0
             )
             model.load_state_dict(state_dict)
-            # Drop the loaded tensors before reparameterizing to keep peak memory low.
             del checkpoint, state_dict, bank
             if isinstance(model, MobileClipClassifier):
                 model.prepare_for_inference()
             model.to(self.device)
             model.eval()
             self.model = model
+            self.backend_name = "torch"
+            self.model_version = (
+                getattr(settings, "MODEL_VERSION", None) or self.model_path.stem
+            )
             if arch == MOBILECLIP_ARCH:
                 self.transform = mobileclip_transform()
             logger.info(
@@ -273,20 +426,20 @@ class ModelService:
                 exc,
             )
             self.model = None
+            self.backend_name = "fallback"
 
     def predict(
         self, image_bytes: bytes, *, check_quality: bool = False
     ) -> dict[str, Any]:
-        """Runs inference on uploaded image bytes.
-
-        Returns:
-            Classification data, or a retake outcome when capture checks are enabled.
-        """
+        """Run inference on uploaded image bytes, or return a retake outcome."""
         start_time = time.perf_counter()
 
         img = decode_image(image_bytes)
         if check_quality and (reason := get_retake_reason(img)) is not None:
             return {"outcome": "retake", "reason": reason}
+
+        if self.model is None and not self._load_attempted:
+            self.ensure_loaded()
 
         if self.model is None:
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -304,10 +457,81 @@ class ModelService:
                 ],
                 "is_mock": True,
                 "latency_ms": elapsed_ms,
+                "model_version": self.model_version,
             }
 
-        # Apply transformations and add batch dimension
-        tensor = self.transform(img).unsqueeze(0).to(self.device)
+        if isinstance(self.model, OnnxModelRunner):
+            return self._predict_onnx(img, start_time)
+        return self._predict_torch(img, start_time)
+
+    def _predict_onnx(self, img: Image.Image, start_time: float) -> dict[str, Any]:
+        batch = np.expand_dims(
+            np.asarray(self.transform(img), dtype=np.float32), axis=0
+        )
+        try:
+            logits, similarity, _embedding = self.model.predict_batch(batch)
+            probabilities = softmax(logits, axis=1)[0]
+            if not np.isfinite(probabilities).all():
+                raise RuntimeError("Model produced non-finite probabilities")
+            if probabilities.shape[0] != len(self.class_names):
+                raise RuntimeError("Model outputs do not match checkpoint labels")
+
+            k = min(3, len(self.class_names))
+            top_indices = np.argsort(-probabilities)[:k]
+            predicted_label = self.class_names[int(top_indices[0])]
+            confidence = float(probabilities[int(top_indices[0])])
+            alternatives = [
+                {
+                    "category": self.class_names[int(idx)],
+                    "confidence": round(float(probabilities[int(idx)]), 4),
+                }
+                for idx in top_indices[1:]
+            ]
+        except (RuntimeError, MemoryError, ValueError) as exc:
+            logger.error("[INFERENCE] ONNX forward pass failed: %s", exc)
+            raise RuntimeError(f"Inference execution failed: {exc}") from exc
+
+        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.info(
+            "[INFERENCE] Predicted %s (%.2f%%) in %.2fms",
+            predicted_label,
+            confidence * 100,
+            elapsed_ms,
+        )
+
+        result: dict[str, Any] = {
+            "category": predicted_label,
+            "item_name": predicted_label.title(),
+            "confidence": round(confidence, 4),
+            "alternatives": alternatives,
+            "is_mock": False,
+            "latency_ms": elapsed_ms,
+            "model_version": self.model_version,
+        }
+        if similarity is not None:
+            nearest = float(similarity[0])
+            result["in_domain"] = bool(
+                isfinite(nearest) and nearest >= float(self.model.ood_threshold)
+            )
+            result["domain_similarity"] = (
+                round(nearest, 4) if isfinite(nearest) else 0.0
+            )
+        return result
+
+    def _predict_torch(self, img: Image.Image, start_time: float) -> dict[str, Any]:
+        import torch
+
+        from backend.app.services.mobileclip import MobileClipClassifier
+
+        sample = self.transform(img)
+        if isinstance(sample, np.ndarray):
+            sample = torch.from_numpy(sample)
+        target_device = (
+            self.device
+            if isinstance(self.device, torch.device)
+            else torch.device(str(self.device))
+        )
+        tensor = sample.unsqueeze(0).to(target_device)
 
         try:
             with torch.no_grad():
@@ -352,17 +576,17 @@ class ModelService:
             elapsed_ms,
         )
 
-        result = {
+        result: dict[str, Any] = {
             "category": predicted_label,
             "item_name": predicted_label.title(),
             "confidence": round(confidence, 4),
             "alternatives": alternatives,
             "is_mock": False,
             "latency_ms": elapsed_ms,
+            "model_version": self.model_version,
         }
         if similarity is not None:
             nearest = float(similarity[0].item())
-            # Non-finite similarity means the gate cannot vouch for the scan.
             result["in_domain"] = bool(
                 isfinite(nearest) and nearest >= float(self.model.ood_threshold)
             )
@@ -372,14 +596,19 @@ class ModelService:
         return result
 
 
-# Global singleton instance
-model_service = ModelService()
+# Global singleton instance; containers can set SORTIFY_DEFER_MODEL_LOAD=1
+# so FastAPI lifespan handles loading and warmup after binding the worker.
+model_service = ModelService(
+    defer_load=os.getenv("SORTIFY_DEFER_MODEL_LOAD", "").strip().lower()
+    in {"1", "true", "yes"}
+)
 
 __all__ = [
     "DEFAULT_CLASSES",
     "DEFAULT_MODEL_PATH",
     "ModelService",
     "build_model",
+    "cpu_quota_threads",
     "detect_architecture",
     "model_service",
 ]

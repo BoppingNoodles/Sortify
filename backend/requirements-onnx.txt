@@ -1,0 +1,18 @@
+# Slim ONNX-only runtime dependencies for the production backend Docker image.
+# Omits torch, torchvision, and timm to minimize image size and 512 MB container RSS.
+
+# Web framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+pydantic-settings>=2.4.0
+python-multipart>=0.0.9
+python-dotenv>=1.0.0
+
+# Authentication & Database (Firebase / Firestore)
+firebase-admin>=6.5.0
+
+# Model inference (ONNX Runtime CPU + Pillow + NumPy)
+Pillow>=10.0.0
+numpy>=1.26.0
+onnxruntime>=1.20.0

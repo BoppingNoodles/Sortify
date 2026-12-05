@@ -3,6 +3,9 @@
 # (the Docker image installs just that file).
 -r backend/requirements.txt
 
+# Model export / ONNX runtime verification
+onnxruntime>=1.20.0
+
 # ML training, evaluation and plotting
 numpy>=1.26.0
 matplotlib>=3.8.0
