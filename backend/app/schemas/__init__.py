@@ -11,6 +11,8 @@ from backend.app.schemas.schemas import (
     HistoryPage,
     RuleResponse,
     SavedGuestScan,
+    ScanFeedbackRequest,
+    ScanFeedbackResponse,
     ScanRecord,
 )
 
@@ -25,5 +27,7 @@ __all__ = [
     "HistoryPage",
     "RuleResponse",
     "SavedGuestScan",
+    "ScanFeedbackRequest",
+    "ScanFeedbackResponse",
     "ScanRecord",
 ]

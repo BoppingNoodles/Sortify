@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -13,9 +13,10 @@ from pydantic_settings import (
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = BACKEND_DIR.parent
-# MobileCLIP2-S0 head + non-waste gate; sortify_v2.pth (MobileNetV2) stays
-# bundled for rollback via MODEL_PATH.
-DEFAULT_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.pth"
+# ONNX Runtime MobileCLIP2-S0 graph + non-waste gate; sortify_v3.pth and
+# sortify_v2.pth stay bundled for rollback/PyTorch tooling via MODEL_PATH.
+DEFAULT_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.onnx"
+DEFAULT_TORCH_MODEL_PATH = BACKEND_DIR / "app" / "models" / "sortify_v3.pth"
 
 
 class Settings(BaseSettings):
@@ -34,7 +35,15 @@ class Settings(BaseSettings):
     API_V1_STR: str = Field(default="/api", description="API route prefix")
     MODEL_PATH: str = Field(
         default=str(DEFAULT_MODEL_PATH),
-        description="Path to model weights checkpoint",
+        description="Path to model weights checkpoint or ONNX graph",
+    )
+    INFERENCE_BACKEND: Literal["auto", "onnx", "torch"] = Field(
+        default="auto",
+        description="Inference runtime engine ('auto', 'onnx', or 'torch')",
+    )
+    MODEL_VERSION: str | None = Field(
+        default=None,
+        description="Optional explicit model version header override",
     )
     CORS_ORIGINS: list[str] | str = Field(
         default=[
@@ -136,6 +145,17 @@ class Settings(BaseSettings):
                 if str(item).strip().strip("'\"")
             ]
         return []
+
+    @model_validator(mode="after")
+    def default_torch_model_path_when_torch_selected(self) -> "Settings":
+        """When INFERENCE_BACKEND=torch without explicit MODEL_PATH, target sortify_v3.pth."""
+        if (
+            self.INFERENCE_BACKEND == "torch"
+            and "MODEL_PATH" not in self.model_fields_set
+            and self.MODEL_PATH == str(DEFAULT_MODEL_PATH)
+        ):
+            self.MODEL_PATH = str(DEFAULT_TORCH_MODEL_PATH)
+        return self
 
     @property
     def ALLOWED_ORIGINS(self) -> list[str]:

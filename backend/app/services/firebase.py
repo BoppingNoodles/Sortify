@@ -1,3 +1,6 @@
+"""Firebase Admin initialization and Firestore client helpers."""
+
+import logging
 import os
 import time
 from pathlib import Path
@@ -5,10 +8,12 @@ from pathlib import Path
 import firebase_admin
 from firebase_admin import credentials, firestore
 
+logger = logging.getLogger(__name__)
 app = None
 
 
-def get_db():
+def ensure_firebase_app():
+    """Initialize the default Firebase Admin app once if not already present."""
     global app
     if not firebase_admin._apps:
         cred_env = os.getenv(
@@ -19,12 +24,23 @@ def get_db():
         if cred_path.exists():
             cred = credentials.Certificate(str(cred_path))
             app = firebase_admin.initialize_app(cred)
-            print("Firebase Admin SDK initialized successfully")
+            logger.info("Firebase Admin SDK initialized with service account")
         else:
-            # Fallback for development/CI environments without service account key
-            app = firebase_admin.initialize_app()
-            print("Firebase Admin SDK initialized with default application credentials")
+            project_id = os.getenv("FIREBASE_PROJECT_ID") or os.getenv(
+                "GOOGLE_CLOUD_PROJECT"
+            )
+            options = {"projectId": project_id} if project_id else None
+            app = firebase_admin.initialize_app(options=options)
+            logger.info(
+                "Firebase Admin SDK initialized with default application credentials"
+            )
+    else:
+        app = firebase_admin.get_app()
+    return app
 
+
+def get_db():
+    ensure_firebase_app()
     return firestore.client()
 
 

@@ -168,3 +168,47 @@ def test_checked_in_artifact_matches_its_measured_report():
     assert report["passed"] is True
     assert report["max_abs_diff"] < exporter.TOLERANCE
     assert len(report["real_images"]) >= 1
+
+
+def test_mobileclip2_s0_export_preserves_dynamic_batch_and_gate_metadata(
+    tmp_path, images
+):
+    from backend.app.services.mobileclip import (
+        INPUT_SIZE,
+        MOBILECLIP_ARCH,
+        MobileClipClassifier,
+    )
+
+    with torch.random.fork_rng():
+        torch.manual_seed(7)
+        classifier = MobileClipClassifier(len(DEFAULT_CLASSES), bank_size=4)
+        state = classifier.state_dict()
+        state["ood_bank"] = torch.nn.functional.normalize(
+            torch.randn_like(state["ood_bank"]), dim=-1
+        ).half()
+        state["ood_threshold"] = torch.tensor(0.4153)
+    checkpoint = tmp_path / "sortify_v3_fixture.pth"
+    torch.save(
+        {
+            "architecture": MOBILECLIP_ARCH,
+            "class_names": DEFAULT_CLASSES,
+            "model_state_dict": state,
+        },
+        checkpoint,
+    )
+    output = tmp_path / "sortify_v3_fixture.onnx"
+    report = exporter.export_and_verify(checkpoint, output, images, num_images=5)
+    assert report["passed"] is True
+    assert report["architecture"] == MOBILECLIP_ARCH
+    assert report["max_abs_diff"] < exporter.TOLERANCE
+    session = ort.InferenceSession(str(output), providers=["CPUExecutionProvider"])
+    assert session.get_inputs()[0].shape == ["batch_size", 3, INPUT_SIZE, INPUT_SIZE]
+    assert [out.name for out in session.get_outputs()] == [
+        "logits",
+        "ood_similarity",
+        "embedding",
+    ]
+    metadata = session.get_modelmeta().custom_metadata_map
+    assert metadata["has_ood_gate"] == "true"
+    assert abs(float(metadata["ood_threshold"]) - 0.4153) < 1e-4
+    assert json.loads(metadata["preprocessing"])["mean"] == [0.0, 0.0, 0.0]

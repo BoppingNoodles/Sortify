@@ -4,7 +4,15 @@ import logging
 from functools import partial
 from math import isfinite
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from PIL import UnidentifiedImageError
 from PIL.Image import DecompressionBombError
 
@@ -71,6 +79,7 @@ def get_model_service() -> ModelService:
 
 @router.post("/classify", response_model=ClassifyResponse | ClassifyRetake)
 async def classify_item(
+    response: Response,
     location: str = Query(DEFAULT_CITY, description="Municipality name"),
     item_name: str | None = Query(default=None),
     file: UploadFile = Depends(validate_image_upload),  # noqa: B008
@@ -182,6 +191,15 @@ async def classify_item(
     primary_conf = round(max(0.0, min(1.0, primary_conf)), 4)
     # Checkpoints with a non-waste gate flag scans unlike any training photo.
     uncertain = primary_conf < UNCERTAIN_BELOW or prediction.get("in_domain") is False
+
+    latency_ms = prediction.get("latency_ms")
+    if isinstance(latency_ms, (int, float)) and isfinite(float(latency_ms)):
+        response.headers["X-Inference-Ms"] = f"{float(latency_ms):.2f}"
+    model_version = prediction.get("model_version") or getattr(
+        service, "model_version", None
+    )
+    if isinstance(model_version, str) and model_version.strip():
+        response.headers["X-Model-Version"] = model_version.strip()
 
     # 5. Build validated response payload
     return ClassifyResponse(

@@ -427,22 +427,40 @@ def test_default_settings_use_existing_checkpoint_location(monkeypatch):
         "backend",
         "app",
         "models",
-        "sortify_v3.pth",
+        "sortify_v3.onnx",
     )
 
 
 def test_default_checkpoint_loads_real_model():
     from backend.app.services.model_service import DEFAULT_MODEL_PATH
 
-    assert DEFAULT_MODEL_PATH.is_file(), "bundled sortify_v3.pth is missing"
+    assert DEFAULT_MODEL_PATH.is_file(), "bundled sortify_v3.onnx is missing"
     ModelService.reset_instance()
     try:
         svc = ModelService(model_path=DEFAULT_MODEL_PATH, device="cpu")
         assert svc.model is not None
+        assert svc.backend_name == "onnx"
         assert svc.class_names == ["compost", "glass", "landfill", "paper", "plastic"]
         result = svc.predict(create_test_image())
         assert result["is_mock"] is False
         assert result["category"] in svc.class_names
+        assert isinstance(result["in_domain"], bool)
+    finally:
+        ModelService.reset_instance()
+
+
+def test_pytorch_v3_checkpoint_still_loads():
+    from backend.app.services.model_service import DEFAULT_MODEL_PATH
+
+    pth_v3 = DEFAULT_MODEL_PATH.with_name("sortify_v3.pth")
+    assert pth_v3.is_file(), "bundled sortify_v3.pth is missing"
+    ModelService.reset_instance()
+    try:
+        svc = ModelService(model_path=pth_v3, device="cpu")
+        assert svc.model is not None
+        assert svc.backend_name == "torch"
+        result = svc.predict(create_test_image())
+        assert result["is_mock"] is False
         assert isinstance(result["in_domain"], bool)
     finally:
         ModelService.reset_instance()
