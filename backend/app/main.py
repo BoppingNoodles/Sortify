@@ -1,12 +1,25 @@
 """FastAPI Main Application for Sortify."""
 
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.app.core.config import settings
 from backend.app.core.exceptions import ERROR_RESPONSES, register_exception_handlers
 from backend.app.middleware.telemetry import TelemetryMiddleware
 from backend.app.routers import auth, classify, history, rules, stats, uploads
+from backend.app.services.model_service import model_service
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Ensure model weights are loaded and warmed up before live traffic."""
+    model_service.ensure_loaded()
+    model_service.warmup()
+    yield
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -15,6 +28,7 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     responses=ERROR_RESPONSES,
+    lifespan=lifespan,
 )
 register_exception_handlers(app)
 
@@ -34,8 +48,27 @@ app.include_router(stats.router, prefix="/api", tags=["Stats"])
 
 @app.get("/health")
 def health_check():
-    """Service health check endpoint confirming server availability."""
+    """Service liveness check endpoint confirming server availability."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def readiness_check():
+    """Service readiness check confirming the classification model is loaded."""
+    model_service.ensure_loaded()
+    ready = model_service.model is not None
+    payload = {
+        "status": "ready" if ready else "unavailable",
+        "model_loaded": ready,
+        "backend": model_service.backend_name,
+        "model_version": model_service.model_version,
+        "classes": model_service.class_names,
+    }
+    if not ready:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=payload
+        )
+    return payload
 
 
 # Wrap the error handler too so unexpected failures carry CORS headers.
@@ -46,4 +79,5 @@ app = CORSMiddleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Inference-Ms", "X-Model-Version"],
 )
