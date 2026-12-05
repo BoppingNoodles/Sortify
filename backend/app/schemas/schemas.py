@@ -214,3 +214,47 @@ class SavedGuestScan(BaseModel):
     status: str = "created"
     scan_id: UUID
     scan: GuestScanRecord
+
+
+def _normalize_category_value(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError("Category must be a string")
+    normalized = value.strip().lower()
+    if normalized not in ALLOWED_CATEGORIES:
+        raise ValueError(
+            f"Invalid category '{value}'. Must be one of {sorted(ALLOWED_CATEGORIES)}"
+        )
+    return normalized
+
+
+class ScanFeedbackRequest(BaseModel):
+    """Metadata-only user correction for an inaccurate or uncertain scan."""
+
+    scan_id: UUID | None = None
+    predicted_category: str
+    corrected_category: str
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    location: str = Field(default="berkeley", min_length=1, max_length=64)
+    model_version: str | None = Field(default=None, max_length=64)
+    comment: str | None = Field(default=None, max_length=200)
+
+    @field_validator("predicted_category", "corrected_category", mode="before")
+    @classmethod
+    def validate_categories(cls, value: Any) -> str:
+        return _normalize_category_value(value)
+
+    @field_validator("location")
+    @classmethod
+    def normalize_location(cls, value: str) -> str:
+        cleaned = value.strip().lower().replace("_", "-").replace(" ", "-")
+        if not cleaned:
+            raise ValueError("Location must be a non-empty string")
+        return cleaned
+
+
+class ScanFeedbackResponse(BaseModel):
+    status: Literal["recorded"] = "recorded"
+    feedback_id: UUID
+    timestamp: AwareDatetime
+    predicted_category: str
+    corrected_category: str

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from backend.app.core.config import settings
 from backend.app.core.exceptions import ERROR_RESPONSES, register_exception_handlers
 from backend.app.middleware.telemetry import TelemetryMiddleware
-from backend.app.routers import auth, classify, history, rules, stats, uploads
+from backend.app.routers import auth, classify, feedback, history, rules, stats, uploads
 from backend.app.services.model_service import model_service
 
 
@@ -44,6 +44,7 @@ app.include_router(rules.router, prefix="/api", tags=["Rules"])
 app.include_router(auth.router, prefix="/api", tags=["Auth"])
 app.include_router(history.router, prefix="/api", tags=["History"])
 app.include_router(stats.router, prefix="/api", tags=["Stats"])
+app.include_router(feedback.router, prefix="/api", tags=["Feedback"])
 
 
 @app.get("/health")
