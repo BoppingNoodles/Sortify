@@ -106,3 +106,34 @@ def test_onnx_import_does_not_require_torch():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_torch_backend_works_when_onnxruntime_is_absent():
+    import os
+
+    code = (
+        "import sys; "
+        "sys.modules['onnxruntime'] = None; "
+        "from backend.app.services.inference import ModelService; "
+        "s = ModelService(); "
+        "assert s.backend_name == 'torch'; "
+        "assert s.model is not None"
+    )
+    env = {**os.environ, "INFERENCE_BACKEND": "torch"}
+    env.pop("MODEL_PATH", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_torch_backend_setting_defaults_model_path_to_pth(monkeypatch):
+    from backend.app.config import DEFAULT_TORCH_MODEL_PATH, Settings
+
+    monkeypatch.delenv("MODEL_PATH", raising=False)
+    cfg = Settings(INFERENCE_BACKEND="torch", _env_file=None)
+    assert cfg.MODEL_PATH == str(DEFAULT_TORCH_MODEL_PATH)

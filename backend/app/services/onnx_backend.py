@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import onnxruntime as ort
 from PIL import Image
 
 logger = logging.getLogger(__name__)
@@ -79,6 +78,8 @@ class OnnxModelRunner:
         threads: int | None = None,
         default_classes: list[str] | None = None,
     ) -> None:
+        import onnxruntime as ort
+
         options = ort.SessionOptions()
         options.inter_op_num_threads = 1
         if threads is not None and threads >= 1:
