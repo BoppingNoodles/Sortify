@@ -907,3 +907,46 @@ test('result screen lets users submit a bin correction non-blockingly', async (t
     renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Thanks \u2014 noted as Paper.'),
   );
 });
+
+test('result screen keeps bin chips open for retry after feedback failure', async (t) => {
+  let attempts = 0;
+  const ResultScreen = loadSource('src/screens/ResultScreen.js', {
+    '../services/api': {
+      submitScanFeedback: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('Network error');
+        return { status: 'recorded' };
+      },
+    },
+    '../services/confidence': confidence,
+    'react-native': native,
+    '../styles/theme': theme,
+  }).default;
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(ResultScreen, {
+      route: { params: { category: 'plastic', confidence: 0.9, location: 'berkeley' } },
+      navigation: { goBack() {} },
+    }));
+  });
+  t.after(async () => { await act(async () => renderer.unmount()); });
+
+  const toggle = renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Wrong bin? Suggest correction'));
+  await act(async () => { toggle.props.onPress(); });
+
+  const findPaperChip = () => renderer.root.findAllByType('TouchableOpacity')
+    .find((btn) => btn.findAllByType('Text').some((tNode) => tNode.props.children === 'Paper'));
+
+  await act(async () => { await findPaperChip().props.onPress(); });
+  assert.ok(
+    renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Could not send feedback right now. Tap a bin to try again.'),
+  );
+  // Chips remain visible so the user can retry immediately.
+  assert.ok(findPaperChip());
+  await act(async () => { await findPaperChip().props.onPress(); });
+  assert.equal(attempts, 2);
+  assert.ok(
+    renderer.root.findAllByType('Text').some((tNode) => tNode.props.children === 'Thanks \u2014 noted as Paper.'),
+  );
+});

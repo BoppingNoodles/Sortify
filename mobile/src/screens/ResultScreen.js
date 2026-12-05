@@ -28,6 +28,7 @@ export default function ResultScreen({ route, navigation }) {
   const [pickingCorrection, setPickingCorrection] = useState(false);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackStatus, setFeedbackStatus] = useState(null);
+  const [feedbackError, setFeedbackError] = useState(null);
 
   if (retakeReason) {
     return (
@@ -77,6 +78,7 @@ export default function ResultScreen({ route, navigation }) {
     if (submittingFeedback) return;
     setSubmittingFeedback(true);
     setFeedbackStatus(null);
+    setFeedbackError(null);
     try {
       await submitScanFeedback({
         predicted_category: (category || 'landfill').toLowerCase(),
@@ -89,7 +91,7 @@ export default function ResultScreen({ route, navigation }) {
       setFeedbackStatus(`Thanks — noted as ${categoryLabel(correctedCategory)}.`);
       setPickingCorrection(false);
     } catch {
-      setFeedbackStatus('Could not send feedback right now.');
+      setFeedbackError('Could not send feedback right now. Tap a bin to try again.');
     } finally {
       setSubmittingFeedback(false);
     }
@@ -189,6 +191,9 @@ export default function ResultScreen({ route, navigation }) {
                   </TouchableOpacity>
                 ))}
               </View>
+              {feedbackError ? (
+                <Text style={styles.feedbackStatus}>{feedbackError}</Text>
+              ) : null}
             </View>
           ) : (
             <TouchableOpacity
