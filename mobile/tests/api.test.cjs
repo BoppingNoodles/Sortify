@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { loadSource } = require('./load-source.cjs');
 
-function client(os, globals) {
+function client(os, globals, { prepareImageForUpload } = {}) {
   return loadSource('src/services/api.js', {
     'react-native': { Platform: { OS: os, select: (values) => values[os] || values.default } },
     'expo-file-system': {
@@ -10,6 +10,9 @@ function client(os, globals) {
         constructor(uri) { this.uri = uri; }
         async bytes() { return new TextEncoder().encode(`bytes of ${this.uri}`); }
       },
+    },
+    './imagePrep': {
+      prepareImageForUpload: prepareImageForUpload || (async (uri) => ({ uri, resized: false, cleanup: () => {} })),
     },
   }, globals);
 }
@@ -287,4 +290,65 @@ test('a successful API response marks the server awake without a health check', 
   assert.equal(isServerAwake(), true);
   assert.equal(await wakeServer(), true);
   assert.deepEqual(urls, ['http://test-api:8000/api/rules/oakland']);
+});
+
+test('native upload prepares image once before retries and cleans up temp file afterwards', async () => {
+  let prepareCalls = 0;
+  let cleanupCalls = 0;
+  const bodies = [];
+  class NativeFormData {
+    append(name, value) { this[name] = value; }
+  }
+  const { classifyImage } = client('ios', {
+    FormData: NativeFormData,
+    setTimeout: fastTimers,
+    clearTimeout() {},
+    fetch: async (_url, options) => {
+      bodies.push(options.body);
+      if (bodies.length === 1) return Response.json({ detail: 'Busy' }, { status: 503 });
+      return Response.json({ item_name: 'Bottle' });
+    },
+  }, {
+    prepareImageForUpload: async () => {
+      prepareCalls++;
+      return {
+        uri: 'file:///cache/resized.jpg',
+        resized: true,
+        cleanup: () => { cleanupCalls++; },
+      };
+    },
+  });
+
+  await classifyImage('file:///camera/capture.png');
+  assert.equal(prepareCalls, 1);
+  assert.equal(cleanupCalls, 1);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].file.name, 'photo.jpg');
+  assert.equal(bodies[0].file.type, 'image/jpeg');
+  assert.equal(
+    new TextDecoder().decode(await bodies[0].file.bytes()),
+    'bytes of file:///cache/resized.jpg',
+  );
+});
+
+test('native upload cleans up prepared temp file even when retries are exhausted', async () => {
+  let cleanupCalls = 0;
+  class NativeFormData {
+    append(name, value) { this[name] = value; }
+  }
+  const { classifyImage } = client('android', {
+    FormData: NativeFormData,
+    setTimeout: fastTimers,
+    clearTimeout() {},
+    fetch: async () => Response.json({ detail: 'Down' }, { status: 503 }),
+  }, {
+    prepareImageForUpload: async () => ({
+      uri: 'file:///cache/resized.jpg',
+      resized: true,
+      cleanup: () => { cleanupCalls++; },
+    }),
+  });
+
+  await assert.rejects(classifyImage('file:///camera/capture.jpg'), /Down/);
+  assert.equal(cleanupCalls, 1);
 });
